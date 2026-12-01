@@ -75,7 +75,9 @@ export const ApprovalPolicyGVK = getGroupVersionKindForModel(ApprovalPolicyModel
 // --- Resource Types (composed from generated CRD types + K8sResourceCommon) ---
 
 export type LightspeedAgenticRun = K8sResourceCommon & {
-  spec: AgenticRunSpec;
+  // targetCluster (spoke support) exists on the CRD but predates the
+  // checked-in generated types; extend locally until they are regenerated.
+  spec: AgenticRunSpec & { targetCluster?: string };
   status?: AgenticRunStatus;
 };
 

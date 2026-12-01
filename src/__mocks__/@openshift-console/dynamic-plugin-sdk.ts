@@ -17,7 +17,8 @@ export const k8sCreate = jest.fn();
 export const k8sPatch = jest.fn();
 export const k8sDelete = jest.fn();
 export const consoleFetch = jest.fn();
-export const useK8sWatchResource = jest.fn();
+export const useK8sWatchResource = jest.fn(() => [[], true, null]);
+export const useK8sModels = jest.fn(() => [{}, true]);
 export const useAccessReview = jest.fn(() => [true, false]);
 export const checkAccess = jest.fn().mockResolvedValue({ status: { allowed: true } });
 export const Timestamp = ({ timestamp }: { timestamp?: string }) =>

@@ -24,3 +24,8 @@ export const TERMINAL_PHASES = new Set([
 ]);
 
 export const isTerminalPhase = (phase?: string): boolean => !phase || TERMINAL_PHASES.has(phase);
+
+// Spec §1 maturity gating: Tier 2 (definitive `missing` verdicts and the
+// guided create flow) is enabled only after the release acceptance checks
+// pass on the supported Lightspeed release. Off by default.
+export const READER_GRANT_TIER_2_ENABLED = false;
