@@ -31,10 +31,12 @@ import {
 import { I18N_NAMESPACE } from '../../utils/constants';
 import { hasExecution } from '../../utils/execution';
 import { getLogCondition, hasStepLogs, LogPhase } from '../../utils/logPhase';
+import { useReaderGrantStatus } from '../../hooks/useReaderGrantStatus';
 import { AnalysisLogs, ExecutionLogs, VerificationLogs } from '../shared/ExecutionLogs';
 import PhaseIcon from '../shared/PhaseIcon';
 import AnalysisResultView from './AnalysisResultView';
 import DecisionActions from './DecisionActions';
+import { OlmReaderRbacBanner } from './OlmReaderRbacBanner';
 import PlanHeader from './PlanHeader';
 import { ActionsTaken } from './ActionsTaken';
 import { TimeoutGuidance, isStageTimeout } from './TimeoutGuidance';
@@ -263,6 +265,9 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
       : executableIndices.length === 1
         ? executableIndices[0]
         : undefined;
+  const selectedOption =
+    selectedOptionIndex === undefined ? undefined : resultData.options[selectedOptionIndex];
+  const readerGrant = useReaderGrantStatus({ run: agenticRun, selectedOption });
   const noActionRequired =
     result?.status?.actionRequired === 'False' || analysisCondition?.reason === 'NoActionRequired';
   const hasResultData =
@@ -280,6 +285,13 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
 
   return (
     <>
+      <StackItem>
+        <OlmReaderRbacBanner
+          planStatus={readerGrant.planStatus}
+          inventoryAdvisory={readerGrant.inventoryAdvisory}
+          targets={readerGrant.targets}
+        />
+      </StackItem>
       {stopped && (
         <StackItem>
           <Alert variant="warning" isInline title={t('Agentic run stopped')}>
@@ -379,11 +391,8 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
                   key={`${resultKey}:${selectedOptionIndex}`}
                   agenticRun={agenticRun}
                   selectedOptionIndex={selectedOptionIndex}
-                  selectedOption={
-                    selectedOptionIndex === undefined
-                      ? undefined
-                      : resultData.options[selectedOptionIndex]
-                  }
+                  selectedOption={selectedOption}
+                  readerStatus={readerGrant.planStatus}
                 />
               </StackItem>
             )}
