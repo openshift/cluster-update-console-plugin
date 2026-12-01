@@ -10,16 +10,18 @@ export const getGroupVersionKindForModel = (model: {
   kind: string;
 }) => ({ group: model.apiGroup ?? '', version: model.apiVersion, kind: model.kind });
 
-export const useK8sWatchResource = <T,>({
-  groupVersionKind,
-  name,
-  namespace,
-}: {
-  groupVersionKind: { kind: string };
-  name?: string;
-  namespace?: string;
-}): [T, boolean, undefined] => {
+export const useK8sWatchResource = <T,>(
+  query: {
+    groupVersionKind: { kind: string };
+    name?: string;
+    namespace?: string;
+  } | null,
+): [T, boolean, undefined] => {
   const { run, results, executionResults, approval, scenario } = usePreview();
+  // The real SDK returns [undefined, true, undefined] for a null query —
+  // that is the skip mechanism useReaderGrantStatus relies on.
+  if (!query) return [undefined as T, true, undefined];
+  const { groupVersionKind, name, namespace } = query;
   const updating = [
     'Executing',
     'AwaitingVerification',
