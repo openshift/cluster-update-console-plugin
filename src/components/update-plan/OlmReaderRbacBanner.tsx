@@ -1,19 +1,19 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Alert } from '@patternfly/react-core';
+import { Alert, Button } from '@patternfly/react-core';
 import { ReaderGrantStatus } from '../../utils/reader-rbac';
 import { I18N_NAMESPACE } from '../../utils/constants';
 
 type OlmReaderRbacBannerProps = {
   planStatus: ReaderGrantStatus;
   inventoryAdvisory: boolean;
-  targets: string[];
+  onReview?: () => void;
 };
 
 export const OlmReaderRbacBanner: React.FC<OlmReaderRbacBannerProps> = ({
   planStatus,
   inventoryAdvisory,
-  targets,
+  onReview,
 }) => {
   const { t } = useTranslation(I18N_NAMESPACE);
 
@@ -23,10 +23,14 @@ export const OlmReaderRbacBanner: React.FC<OlmReaderRbacBannerProps> = ({
         isInline
         variant="warning"
         title={t('Lightspeed reader configuration is missing read access to ClusterExtensions')}
+        actionLinks={
+          <Button variant="link" onClick={onReview}>
+            {t('Review RBAC')}
+          </Button>
+        }
       >
         {t(
-          'The plan reads ClusterExtensions during the upgrade. Without the reader grant, the upgrade may fail when it tries to read a ClusterExtension. Grant the Lightspeed reader identity (ServiceAccount lightspeed-agent in namespace openshift-lightspeed) read access (get, list, watch) to the ClusterExtensions named: {{targets}}.',
-          { targets: targets.join(', ') },
+          'The plan reads ClusterExtensions during the upgrade. Without the reader grant, the upgrade may fail when it tries to read a ClusterExtension.',
         )}
       </Alert>
     );

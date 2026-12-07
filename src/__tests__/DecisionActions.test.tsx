@@ -26,7 +26,7 @@ const approval = [
   { metadata: { name: 'run', namespace: 'openshift-lightspeed', resourceVersion: '1' }, spec: {} },
 ];
 
-const view = (readerStatus?: string) =>
+const view = (readerStatus?: string, onReviewRbac?: () => void) =>
   render(
     <I18nextProvider i18n={i18n}>
       <DecisionActions
@@ -34,6 +34,7 @@ const view = (readerStatus?: string) =>
         selectedOption={option}
         selectedOptionIndex={0}
         readerStatus={readerStatus as never}
+        onReviewRbac={onReviewRbac}
       />
     </I18nextProvider>,
   );
@@ -68,13 +69,15 @@ const openConfirm = async () => {
   fireEvent.click(button);
 };
 
-it('opens the confirmation and shows the missing-RBAC warning', async () => {
-  view('missing');
+it('opens the confirmation and shows the missing-RBAC warning with a Review RBAC action', async () => {
+  const onReviewRbac = jest.fn();
+  view('missing', onReviewRbac);
   await openConfirm();
   expect(
     screen.getByText(/missing read access to ClusterExtensions/i).textContent.length,
   ).toBeGreaterThan(0);
-  expect(screen.queryByRole('button', { name: /Review RBAC/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Review RBAC/i }));
+  expect(onReviewRbac).toHaveBeenCalledTimes(1);
 });
 
 it('shows the could-not-verify wording (and no create action) for unableToVerify', async () => {

@@ -9,8 +9,14 @@ import {
   unionRules,
   PolicyRule,
   RbacSubject,
-  resolveReaderGrantStatus,
-  PrecedenceInput,
+  ClusterRoleLike,
+  ClusterRoleBindingLike,
+  buildReaderClusterRole,
+  buildReaderClusterRoleBinding,
+  findAggregateSelectorConflicts,
+  grantNameFor,
+  isExactGrantMatch,
+  labelSelectorMatches,
 } from '../utils/reader-rbac';
 
 const broadRule = {
@@ -200,6 +206,135 @@ describe('extractOlmTargets', () => {
   });
 });
 
+describe('grantNameFor', () => {
+  it('is deterministic and stable under target reordering', () => {
+    expect(grantNameFor(['a', 'b'])).toBe(grantNameFor(['b', 'a']));
+  });
+  it('distinct target sets get distinct names (grant A then grant B coexist)', () => {
+    expect(grantNameFor(['a'])).not.toBe(grantNameFor(['b']));
+  });
+  it('stays within the 63-character DNS limit', () => {
+    const many = Array.from({ length: 20 }, (_, i) => `extension-${i}`);
+    expect(grantNameFor(many).length).toBeLessThanOrEqual(63);
+  });
+});
+
+describe('manifest builders', () => {
+  it('builds a non-aggregated, target-scoped ClusterRole', () => {
+    const role = buildReaderClusterRole(['my-extension']);
+    expect(role.kind).toBe('ClusterRole');
+    expect(role.apiVersion).toBe('rbac.authorization.k8s.io/v1');
+    expect(role.metadata.name).toBe(grantNameFor(['my-extension']));
+    expect(role.rules).toEqual([
+      {
+        apiGroups: ['olm.operatorframework.io'],
+        resources: ['clusterextensions'],
+        verbs: ['get', 'list', 'watch'],
+        resourceNames: ['my-extension'],
+      },
+    ]);
+  });
+  it('builds a ClusterRoleBinding referencing the role and the seed subject', () => {
+    const binding = buildReaderClusterRoleBinding(['my-extension']);
+    expect(binding.kind).toBe('ClusterRoleBinding');
+    expect(binding.roleRef).toEqual({
+      apiGroup: 'rbac.authorization.k8s.io',
+      kind: 'ClusterRole',
+      name: grantNameFor(['my-extension']),
+    });
+    expect(binding.subjects).toEqual([
+      { kind: 'ServiceAccount', name: 'lightspeed-agent', namespace: 'openshift-lightspeed' },
+    ]);
+  });
+});
+
+describe('isExactGrantMatch', () => {
+  it('matches a role with identical rules and no aggregation', () => {
+    const role = { ...buildReaderClusterRole(['my-extension']) } as unknown as ClusterRoleLike;
+    expect(isExactGrantMatch(role, ['my-extension'])).toBe(true);
+  });
+  it('rejects a role whose spec carries aggregationRule (controller-managed rules are unstable)', () => {
+    const role = {
+      ...buildReaderClusterRole(['my-extension']),
+      aggregationRule: { clusterRoleSelectors: [{ matchLabels: { x: 'y' } }] },
+    } as unknown as ClusterRoleLike;
+    expect(isExactGrantMatch(role, ['my-extension'])).toBe(false);
+  });
+  it('rejects a role with aggregate-to-* labels (blast radius)', () => {
+    const role = {
+      ...buildReaderClusterRole(['my-extension']),
+      metadata: {
+        name: grantNameFor(['my-extension']),
+        labels: { 'rbac.authorization.k8s.io/aggregate-to-view': 'true' },
+      },
+    } as unknown as ClusterRoleLike;
+    expect(isExactGrantMatch(role, ['my-extension'])).toBe(false);
+  });
+  it('rejects different rules', () => {
+    const role = {
+      ...buildReaderClusterRole(['my-extension']),
+      rules: [
+        {
+          apiGroups: ['olm.operatorframework.io'],
+          resources: ['clusterextensions'],
+          verbs: ['get'],
+        },
+      ],
+    } as unknown as ClusterRoleLike;
+    expect(isExactGrantMatch(role, ['my-extension'])).toBe(false);
+  });
+});
+
+describe('labelSelectorMatches', () => {
+  const labels = { 'app.kubernetes.io/managed-by': 'cluster-update-console-plugin' };
+  it('matches on matchLabels and matchExpressions', () => {
+    expect(labelSelectorMatches({ matchLabels: labels }, labels)).toBe(true);
+    expect(labelSelectorMatches({ matchLabels: { other: 'x' } }, labels)).toBe(false);
+    expect(
+      labelSelectorMatches(
+        {
+          matchExpressions: [
+            {
+              key: 'app.kubernetes.io/managed-by',
+              operator: 'In',
+              values: ['cluster-update-console-plugin'],
+            },
+          ],
+        },
+        labels,
+      ),
+    ).toBe(true);
+    expect(
+      labelSelectorMatches({ matchExpressions: [{ key: 'missing', operator: 'Exists' }] }, labels),
+    ).toBe(false);
+  });
+});
+
+describe('findAggregateSelectorConflicts', () => {
+  it('flags existing roles whose aggregation selectors would pick up the proposed role', () => {
+    const proposedLabels = buildReaderClusterRole(['t']).metadata.labels ?? {};
+    const conflicting: ClusterRoleLike = {
+      metadata: { name: 'custom-aggregate' },
+      aggregationRule: { clusterRoleSelectors: [{ matchLabels: proposedLabels }] },
+      rules: [],
+    };
+    const innocent: ClusterRoleLike = {
+      metadata: { name: 'view' },
+      aggregationRule: {
+        clusterRoleSelectors: [
+          { matchLabels: { 'rbac.authorization.k8s.io/aggregate-to-view': 'true' } },
+        ],
+      },
+      rules: [],
+    };
+    expect(findAggregateSelectorConflicts([conflicting, innocent], proposedLabels)).toEqual([
+      'custom-aggregate',
+    ]);
+  });
+});
+
+import { resolveReaderGrantStatus, PrecedenceInput } from '../utils/reader-rbac';
+
 const base: PrecedenceInput = {
   apiServed: true,
   topology: 'loaded',
@@ -247,5 +382,238 @@ describe('resolveReaderGrantStatus', () => {
   it('missing requires complete inspection AND tier 2', () => {
     expect(resolveReaderGrantStatus({ ...base })).toBe('missing');
     expect(resolveReaderGrantStatus({ ...base, tier2Enabled: false })).toBe('unableToVerify');
+  });
+});
+
+import {
+  reviewPreCheck,
+  step2State,
+  validateBindingSubmission,
+  validateRoleSubmission,
+} from '../utils/reader-rbac';
+
+const preCheckArgs = {
+  targets: ['my-extension'],
+  planStatus: 'missing' as const,
+  runTarget: 'local' as const,
+  checksReadable: true,
+  existingRole: undefined,
+  existingBindings: [] as ClusterRoleBindingLike[],
+  clusterRoleBindingsReferencingRole: [] as ClusterRoleBindingLike[],
+  roleBindingsReferencingRole: [] as { name?: string; namespace?: string }[],
+  allRoles: [] as ClusterRoleLike[],
+};
+
+describe('reviewPreCheck', () => {
+  it('offers step 1 on a clean slate', () => {
+    expect(reviewPreCheck(preCheckArgs)).toEqual({
+      outcome: 'offer',
+      conflicts: [],
+      reused: false,
+    });
+  });
+  it('withdraws when coverage appears or the status is no longer missing', () => {
+    expect(reviewPreCheck({ ...preCheckArgs, planStatus: 'found' }).outcome).toBe('withdraw');
+    expect(reviewPreCheck({ ...preCheckArgs, planStatus: 'unableToVerify' }).outcome).toBe(
+      'withdraw',
+    );
+  });
+  it('withdraws for non-local runs', () => {
+    expect(reviewPreCheck({ ...preCheckArgs, runTarget: 'spoke' }).outcome).toBe('withdraw');
+  });
+  it('falls back to manual guidance when checks cannot be completed', () => {
+    expect(reviewPreCheck({ ...preCheckArgs, checksReadable: false }).outcome).toBe(
+      'manual-guidance',
+    );
+  });
+  it('resumes (skips step 1) on an exact match with no unexpected references', () => {
+    const existingRole = buildReaderClusterRole(['my-extension']) as unknown as ClusterRoleLike;
+    expect(reviewPreCheck({ ...preCheckArgs, existingRole })).toEqual({
+      outcome: 'resume',
+      conflicts: [],
+      reused: true,
+    });
+  });
+  it('conflicts on a same-name role with different content', () => {
+    const existingRole = {
+      ...buildReaderClusterRole(['my-extension']),
+      rules: [
+        {
+          apiGroups: ['olm.operatorframework.io'],
+          resources: ['clusterextensions'],
+          verbs: ['get'],
+        },
+      ],
+    } as unknown as ClusterRoleLike;
+    expect(reviewPreCheck({ ...preCheckArgs, existingRole }).outcome).toBe('conflict');
+  });
+  it('conflicts on a dangling ClusterRoleBinding with the proposed name (creating the role would activate it)', () => {
+    expect(
+      reviewPreCheck({
+        ...preCheckArgs,
+        existingBindings: [crb(grantNameFor(['my-extension']), 'some-role', [seedSubject])],
+      }).outcome,
+    ).toBe('conflict');
+  });
+  it('conflicts on a namespaced RoleBinding referencing the proposed role name', () => {
+    expect(
+      reviewPreCheck({
+        ...preCheckArgs,
+        roleBindingsReferencingRole: [{ name: 'rb', namespace: 'ns' }],
+      }).outcome,
+    ).toBe('conflict');
+  });
+  it('conflicts when an existing aggregation selector would pick up the proposed role', () => {
+    const proposedLabels = buildReaderClusterRole(['my-extension']).metadata.labels ?? {};
+    expect(
+      reviewPreCheck({
+        ...preCheckArgs,
+        allRoles: [
+          {
+            metadata: { name: 'agg' },
+            aggregationRule: { clusterRoleSelectors: [{ matchLabels: proposedLabels }] },
+            rules: [],
+          },
+        ],
+      }).outcome,
+    ).toBe('conflict');
+  });
+});
+
+describe('step2State', () => {
+  it('enables step 2 only when the exact role exists and no binding name collides', () => {
+    const existingRole = buildReaderClusterRole(['my-extension']) as unknown as ClusterRoleLike;
+    expect(
+      step2State({ targets: ['my-extension'], existingRole, existingBindings: [] }).enabled,
+    ).toBe(true);
+    expect(
+      step2State({ targets: ['my-extension'], existingRole: undefined, existingBindings: [] })
+        .enabled,
+    ).toBe(false);
+    expect(
+      step2State({
+        targets: ['my-extension'],
+        existingRole,
+        existingBindings: [crb(grantNameFor(['my-extension']), 'x', [seedSubject])],
+      }).enabled,
+    ).toBe(false);
+  });
+});
+
+describe('submission validators', () => {
+  it('no deviations for the exact reviewed manifests', () => {
+    expect(
+      validateRoleSubmission(buildReaderClusterRole(['my-extension']), ['my-extension']),
+    ).toEqual([]);
+    expect(
+      validateBindingSubmission(buildReaderClusterRoleBinding(['my-extension']), ['my-extension']),
+    ).toEqual([]);
+  });
+  it('flags a changed name, rules, roleRef, or subjects', () => {
+    const renamedRole = {
+      ...buildReaderClusterRole(['my-extension']),
+      metadata: { ...buildReaderClusterRole(['my-extension']).metadata, name: 'other' },
+    };
+    expect(validateRoleSubmission(renamedRole, ['my-extension']).length).toBeGreaterThan(0);
+    const rebind = {
+      ...buildReaderClusterRoleBinding(['my-extension']),
+      subjects: [{ kind: 'ServiceAccount', name: 'other-sa', namespace: 'ns' }],
+    };
+    expect(validateBindingSubmission(rebind, ['my-extension']).length).toBeGreaterThan(0);
+  });
+});
+
+describe('isExactGrantMatch against API-server key order', () => {
+  // The API server marshals PolicyRule in Go struct-field order (verbs
+  // first); the built literal uses apiGroups first. Key-order-sensitive
+  // comparisons break against live cluster data.
+  it('matches a verbatim-created role whose rules arrive verbs-first', () => {
+    const expected = buildReaderClusterRole(['my-extension']);
+    const apiserverRole = {
+      ...expected,
+      rules: [
+        {
+          verbs: ['get', 'list', 'watch'],
+          apiGroups: ['olm.operatorframework.io'],
+          resources: ['clusterextensions'],
+          resourceNames: ['my-extension'],
+        },
+      ],
+    } as unknown as ClusterRoleLike;
+    expect(isExactGrantMatch(apiserverRole, ['my-extension'])).toBe(true);
+  });
+  it('still rejects genuinely different rules regardless of key order', () => {
+    const apiserverRole = {
+      ...buildReaderClusterRole(['my-extension']),
+      rules: [
+        {
+          verbs: ['get'],
+          apiGroups: ['olm.operatorframework.io'],
+          resources: ['clusterextensions'],
+          resourceNames: ['my-extension'],
+        },
+      ],
+    } as unknown as ClusterRoleLike;
+    expect(isExactGrantMatch(apiserverRole, ['my-extension'])).toBe(false);
+  });
+});
+
+describe('submission validators against API-server key order', () => {
+  it('flags no deviations for a verbs-first-ordered exact role and binding', () => {
+    const role = {
+      ...buildReaderClusterRole(['my-extension']),
+      rules: [
+        {
+          verbs: ['get', 'list', 'watch'],
+          apiGroups: ['olm.operatorframework.io'],
+          resources: ['clusterextensions'],
+          resourceNames: ['my-extension'],
+        },
+      ],
+    };
+    expect(validateRoleSubmission(role, ['my-extension'])).toEqual([]);
+    const binding = {
+      ...buildReaderClusterRoleBinding(['my-extension']),
+      subjects: [
+        { namespace: 'openshift-lightspeed', name: 'lightspeed-agent', kind: 'ServiceAccount' },
+      ],
+    };
+    expect(validateBindingSubmission(binding, ['my-extension'])).toEqual([]);
+  });
+});
+
+describe('review pre-check conflict coverage and i18n codes', () => {
+  it('conflicts on a differently-named ClusterRoleBinding referencing the proposed role', () => {
+    expect(
+      reviewPreCheck({
+        ...preCheckArgs,
+        clusterRoleBindingsReferencingRole: [
+          crb('other-binding', grantNameFor(['my-extension']), [seedSubject]),
+        ],
+      }).outcome,
+    ).toBe('conflict');
+  });
+  it('returns machine-readable conflict codes for translation at render time', () => {
+    const result = reviewPreCheck({
+      ...preCheckArgs,
+      existingBindings: [crb(grantNameFor(['my-extension']), 'x', [seedSubject])],
+    });
+    expect(result.conflicts).toEqual([
+      { code: 'bindingNameExists', roleName: grantNameFor(['my-extension']) },
+    ]);
+  });
+  it('returns deviation codes, not English text', () => {
+    const renamedRole = {
+      ...buildReaderClusterRole(['my-extension']),
+      metadata: { ...buildReaderClusterRole(['my-extension']).metadata, name: 'other' },
+    };
+    expect(validateRoleSubmission(renamedRole, ['my-extension'])).toEqual([
+      'nameNotConflictChecked',
+    ]);
+    const rebind = {
+      ...buildReaderClusterRoleBinding(['my-extension']),
+      subjects: [{ kind: 'ServiceAccount', name: 'other-sa', namespace: 'ns' }],
+    };
+    expect(validateBindingSubmission(rebind, ['my-extension'])).toEqual(['subjectsDiffer']);
   });
 });
