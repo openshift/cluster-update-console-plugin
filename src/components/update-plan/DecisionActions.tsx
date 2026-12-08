@@ -27,6 +27,7 @@ type DecisionActionsProps = {
   selectedOption?: RemediationOption;
   selectedOptionIndex?: number;
   readerStatus?: ReaderGrantStatus;
+  onReviewRbac?: () => void;
 };
 
 const DecisionActions: React.FC<DecisionActionsProps> = ({
@@ -34,6 +35,7 @@ const DecisionActions: React.FC<DecisionActionsProps> = ({
   selectedOption,
   selectedOptionIndex,
   readerStatus,
+  onReviewRbac,
 }) => {
   const { t } = useTranslation(I18N_NAMESPACE);
   const [approvals] = useAgenticRunApprovals();
@@ -157,6 +159,14 @@ const DecisionActions: React.FC<DecisionActionsProps> = ({
                   )}
                 >
                   {t('This upgrade may fail when it tries to read a ClusterExtension.')}
+                  {onReviewRbac && (
+                    <>
+                      {' '}
+                      <Button variant="link" isInline onClick={onReviewRbac}>
+                        {t('Review RBAC')}
+                      </Button>
+                    </>
+                  )}
                 </Alert>
               </StackItem>
             )}

@@ -37,6 +37,7 @@ import PhaseIcon from '../shared/PhaseIcon';
 import AnalysisResultView from './AnalysisResultView';
 import DecisionActions from './DecisionActions';
 import { OlmReaderRbacBanner } from './OlmReaderRbacBanner';
+import { ReviewRbacModal } from './ReviewRbacModal';
 import PlanHeader from './PlanHeader';
 import { ActionsTaken } from './ActionsTaken';
 import { TimeoutGuidance, isStageTimeout } from './TimeoutGuidance';
@@ -268,6 +269,7 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
   const selectedOption =
     selectedOptionIndex === undefined ? undefined : resultData.options[selectedOptionIndex];
   const readerGrant = useReaderGrantStatus({ run: agenticRun, selectedOption });
+  const [rbacReviewOpen, setRbacReviewOpen] = React.useState(false);
   const noActionRequired =
     result?.status?.actionRequired === 'False' || analysisCondition?.reason === 'NoActionRequired';
   const hasResultData =
@@ -289,7 +291,7 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
         <OlmReaderRbacBanner
           planStatus={readerGrant.planStatus}
           inventoryAdvisory={readerGrant.inventoryAdvisory}
-          targets={readerGrant.targets}
+          onReview={() => setRbacReviewOpen(true)}
         />
       </StackItem>
       {stopped && (
@@ -393,6 +395,7 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
                   selectedOptionIndex={selectedOptionIndex}
                   selectedOption={selectedOption}
                   readerStatus={readerGrant.planStatus}
+                  onReviewRbac={() => setRbacReviewOpen(true)}
                 />
               </StackItem>
             )}
@@ -528,6 +531,17 @@ const UpdatePlanSections: React.FC<UpdatePlanSectionsProps> = ({
           </Stack>
         </UpdatePhaseSection>
       </StackItem>
+      {rbacReviewOpen && (
+        <ReviewRbacModal
+          onClose={() => setRbacReviewOpen(false)}
+          targets={readerGrant.targets}
+          planStatus={readerGrant.planStatus}
+          runTarget={readerGrant.runTarget}
+          crbs={readerGrant.crbs}
+          rolesByName={readerGrant.rolesByName}
+          rbacReadable={readerGrant.rbacReadable}
+        />
+      )}
     </>
   );
 };

@@ -1,18 +1,18 @@
 /** @jest-environment jsdom */
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { OlmReaderRbacBanner } from '../components/update-plan/OlmReaderRbacBanner';
 import { I18N_NAMESPACE } from '../utils/constants';
 
 const i18n = createInstance();
-const view = (planStatus: string, inventoryAdvisory = false) =>
+const view = (planStatus: string, inventoryAdvisory = false, onReview?: () => void) =>
   render(
     <I18nextProvider i18n={i18n}>
       <OlmReaderRbacBanner
         planStatus={planStatus as never}
         inventoryAdvisory={inventoryAdvisory}
-        targets={['my-extension']}
+        onReview={onReview}
       />
     </I18nextProvider>,
   );
@@ -55,13 +55,12 @@ it('shows guidance (not the create flow) for unableToVerify', () => {
   expect(screen.queryByRole('button', { name: /Review RBAC/i })).toBeNull();
 });
 
-it('shows a warning with manual grant guidance (no create flow) for missing', () => {
-  view('missing');
+it('shows a warning with a Review RBAC action for missing', () => {
+  const onReview = jest.fn();
+  view('missing', false, onReview);
   expect(
     screen.getByRole('heading', { name: /missing read access to ClusterExtensions/i }).textContent,
   ).toContain('missing read access');
-  expect(screen.getByText(/Grant the Lightspeed reader identity/i).textContent).toContain(
-    'my-extension',
-  );
-  expect(screen.queryByRole('button', { name: /Review RBAC/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /Review RBAC/i }));
+  expect(onReview).toHaveBeenCalledTimes(1);
 });
