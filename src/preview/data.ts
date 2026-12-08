@@ -74,6 +74,13 @@ const option: RemediationOption = {
         verbs: ['get', 'list', 'watch'],
         justification: 'Monitor operator health during the update.',
       },
+      {
+        apiGroups: ['olm.operatorframework.io'],
+        resources: ['clusterextensions'],
+        resourceNames: ['community-operator-hub'],
+        verbs: ['get'],
+        justification: 'Read the operator extension state before the update.',
+      },
     ],
   },
   remediationPlan: {

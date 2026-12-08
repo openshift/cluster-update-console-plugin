@@ -175,25 +175,29 @@ it('shows actions from the latest referenced execution attempt before the execut
       { name: 'execution-2', outcome: 'Succeeded' },
     ],
   };
-  (useK8sWatchResource as jest.Mock).mockReturnValue([
-    {
-      metadata: { name: 'execution-2', namespace: 'ns' },
-      spec: { agenticRunName: 'plan' },
-      status: {
-        actionsTaken: [
+  (useK8sWatchResource as jest.Mock).mockImplementation((query: { name?: string }) =>
+    query?.name === 'execution-2'
+      ? [
           {
-            type: 'mutation',
-            description: 'Updated the cluster',
-            outcome: 'Succeeded',
-            output: 'OK',
+            metadata: { name: 'execution-2', namespace: 'ns' },
+            spec: { agenticRunName: 'plan' },
+            status: {
+              actionsTaken: [
+                {
+                  type: 'mutation',
+                  description: 'Updated the cluster',
+                  outcome: 'Succeeded',
+                  output: 'OK',
+                },
+              ],
+            },
           },
-        ],
-      },
-    },
-    true,
-  ]);
+          true,
+        ]
+      : [[], true, null],
+  );
   show(run);
-  expect(useK8sWatchResource).toHaveBeenLastCalledWith(
+  expect(useK8sWatchResource).toHaveBeenCalledWith(
     expect.objectContaining({ name: 'execution-2', namespace: 'ns' }),
   );
   const actionsToggle = screen.getByRole('button', { name: 'View action details' });

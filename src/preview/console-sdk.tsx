@@ -10,16 +10,18 @@ export const getGroupVersionKindForModel = (model: {
   kind: string;
 }) => ({ group: model.apiGroup ?? '', version: model.apiVersion, kind: model.kind });
 
-export const useK8sWatchResource = <T,>({
-  groupVersionKind,
-  name,
-  namespace,
-}: {
-  groupVersionKind: { kind: string };
-  name?: string;
-  namespace?: string;
-}): [T, boolean, undefined] => {
+export const useK8sWatchResource = <T,>(
+  query: {
+    groupVersionKind: { kind: string };
+    name?: string;
+    namespace?: string;
+  } | null,
+): [T, boolean, undefined] => {
   const { run, results, executionResults, approval, scenario } = usePreview();
+  // The real SDK returns [undefined, true, undefined] for a null query —
+  // that is the skip mechanism useReaderGrantStatus relies on.
+  if (!query) return [undefined as T, true, undefined];
+  const { groupVersionKind, name, namespace } = query;
   const updating = [
     'Executing',
     'AwaitingVerification',
@@ -135,6 +137,14 @@ export const useK8sWatchResource = <T,>({
         annotations: { 'machineconfiguration.openshift.io/release-image-version': target },
       },
     })),
+    // OLMv1 reader-grant fixture: extensions exist on the cluster, but no
+    // ClusterRoleBinding grants the lightspeed-agent subject read access to
+    // them, so useReaderGrantStatus reports the unable-to-verify advisory.
+    ClusterExtension: ['community-operator-hub', 'monitoring-stack'].map((name) => ({
+      metadata: { name },
+    })),
+    ClusterRoleBinding: [],
+    ClusterRole: [],
   };
   return [resources[groupVersionKind.kind] as T, true, undefined];
 };
@@ -148,6 +158,7 @@ const models = Object.fromEntries(
     ['config.openshift.io', 'clusteroperators', 'ClusterOperator', 'CO'],
     ['', 'pods', 'Pod', 'P'],
     ['', 'configmaps', 'ConfigMap', 'CM'],
+    ['olm.operatorframework.io', 'clusterextensions', 'ClusterExtension', 'CE'],
   ].map(([apiGroup, plural, kind, abbr]) => [
     kind,
     {

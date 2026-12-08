@@ -17,6 +17,7 @@ import {
   StackItem,
 } from '@patternfly/react-core';
 import { LightspeedAgenticRun, RemediationOption } from '../../models/agenticrun';
+import { ReaderGrantStatus } from '../../utils/reader-rbac';
 import { I18N_NAMESPACE } from '../../utils/constants';
 import { useApprovalActions } from '../../hooks/useApprovalActions';
 import { useAgenticRunApprovals } from '../../hooks/useAgenticRuns';
@@ -25,12 +26,14 @@ type DecisionActionsProps = {
   agenticRun: LightspeedAgenticRun;
   selectedOption?: RemediationOption;
   selectedOptionIndex?: number;
+  readerStatus?: ReaderGrantStatus;
 };
 
 const DecisionActions: React.FC<DecisionActionsProps> = ({
   agenticRun,
   selectedOption,
   selectedOptionIndex,
+  readerStatus,
 }) => {
   const { t } = useTranslation(I18N_NAMESPACE);
   const [approvals] = useAgenticRunApprovals();
@@ -144,6 +147,32 @@ const DecisionActions: React.FC<DecisionActionsProps> = ({
                   </Alert>
                 </StackItem>
               )}
+            {confirm === 'approve' && readerStatus === 'missing' && (
+              <StackItem>
+                <Alert
+                  isInline
+                  variant="warning"
+                  title={t(
+                    'Lightspeed reader configuration is missing read access to ClusterExtensions',
+                  )}
+                >
+                  {t('This upgrade may fail when it tries to read a ClusterExtension.')}
+                </Alert>
+              </StackItem>
+            )}
+            {confirm === 'approve' && readerStatus === 'unableToVerify' && (
+              <StackItem>
+                <Alert
+                  isInline
+                  variant="warning"
+                  title={t("The console couldn't verify Lightspeed's reader configuration")}
+                >
+                  {t(
+                    'This upgrade may fail when it tries to read a ClusterExtension. Contact your cluster administrator if this warning persists.',
+                  )}
+                </Alert>
+              </StackItem>
+            )}
             {error && (
               <StackItem>
                 <Alert isInline variant="danger" title={t('Action failed')}>
